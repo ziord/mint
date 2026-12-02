@@ -29,6 +29,7 @@ pub const Translate = struct {
   /// other metadata trackers
   _in_condition: bool = false,
   _in_call_args: u16 = 0,
+  _in_asm_expr: u16 = 0,
   _bin_exprs: u16 = 0,
   _comments: u32 = 0,
   group_id: u32 = 0,
@@ -212,17 +213,6 @@ pub const Translate = struct {
         }
       }
     }
-  }
-
-  fn inAsmClobber(self: *Self, tkn: Ast.TokenIndex) ?Ast.TokenIndex {
-    if (tkn >= 2 and self.tree.tokenTag(tkn - 1) == .colon) {
-      return switch (self.tree.tokenTag(tkn - 2)) {
-        // TODO: need to verify that these are the only possible preceding tokens
-        .comma, .colon, .string_literal => tkn - 1,
-        else => null,
-      };
-    }
-    return null;
   }
 
   fn tAsmColons(self: *Self, colon: Ast.TokenIndex, sb: *SeqBuilder) void {
@@ -1312,7 +1302,7 @@ pub const Translate = struct {
     // TODO: should rbrack's comment trailing line be configurable?
     const r_doc = self.ttkn(rbrack);
     if (args_have_comment) {
-      // force a break since left bracket is already broken,
+      // force a break since left bracket is already broken
       sb.declline().append(r_doc);
     } else {
       sb.softlineIf(should_softline).append(r_doc);
@@ -1358,17 +1348,25 @@ pub const Translate = struct {
     }
     if (should_softline) {
       self._in_call_args += 1;
+      var asm_adjusted_tkn: ?Ast.TokenIndex = null;
       for (params, 0..) |_n, i| {
         if (i > 0) {
           var tkn = self.tree.firstToken(_n) - 1;
           // NOTE: we handle asm input and out here:
           // when a colon is preceded by a comma, it means we're
           // translating an asm input/output node
-          if (
-            self.tree.tokenTag(tkn) == .colon
-              and self.tree.tokenTag(tkn - 1) == .comma
-          )
-            tkn = tkn - 1;
+          if (self.tree.tokenTag(tkn) == .colon and self._in_asm_expr > 0) {
+            const tag = self.tree.nodeTag(_n);
+            // asm_input and asm_ouptut handle `:` independently
+            if (tag != .asm_input and tag != .asm_output) {
+              if (self.tree.tokenTag(tkn - 1) != .colon) {
+                asm_adjusted_tkn = tkn;
+              }
+            }
+            if (self.tree.tokenTag(tkn - 1) == .comma) {
+              tkn = tkn - 1;
+            }
+          }
           if (self.tree.tokenTag(tkn) == .comma) {
             sb_args.decllineIf(self.tknHasTC(tkn - 1))._();
             sb_args.append(self.ttkn(tkn));
@@ -1400,6 +1398,9 @@ pub const Translate = struct {
           } else {
             sb_args.normline()._();
           }
+        }
+        if (asm_adjusted_tkn) |_tkn| {
+          sb_args.appends(self.ttkn(_tkn)).spaceOrDeclline(self.tknHasNoTC(_tkn));
         }
         sb_args.append(self.t(_n));
         arg_has_comment = arg_has_comment or self.commentsChanged(comments);
@@ -2986,19 +2987,11 @@ pub const Translate = struct {
     var sb = self.db.seqb();
     var lbrace: Ast.TokenIndex = undefined;
     if (texpr) |te| {
-      if (self.inAsmClobber(self.tree.firstToken(te))) |colon| {
-        // append `:` if we're rendering an asm clobber expr
-        self.tAsmColons(colon, sb);
-      }
       sb.append(self.t(te));
       lbrace = self.tree.lastToken(te) + 1;
     } else {
       // main token is '{'
       lbrace = self.tree.nodeMainToken(n);
-      if (self.inAsmClobber(lbrace - 1)) |colon| {
-        // append `:` if we're rendering an asm clobber expr
-        self.tAsmColons(colon, sb);
-      }
       sb.append(self.ttkn(lbrace - 1));
     }
     const comments = self._comments;
@@ -3134,7 +3127,7 @@ pub const Translate = struct {
 
   fn tAsmIO(
     self: *Self,
-    a: Ast.TokenIndex,
+    main_tkn: Ast.TokenIndex,
     lhs: ?Node.Index,
     rbrack: Ast.TokenIndex,
     is_output: bool,
@@ -3142,7 +3135,10 @@ pub const Translate = struct {
     // render as is, no fancy breaks
     var sb = self.db.seqb();
     // check if there's a colon before `[`
-    const m_colon = a - 2;
+    var m_colon = main_tkn;
+    if (self.tree.tokenTag(m_colon - 1) == .l_bracket) {
+      m_colon -= 2;
+    }
     if (self.tree.tokenTag(m_colon) == .colon) {
       sb.append(self.ttknWithSTL(m_colon)); // `:`
       sb.spaceIf(self.tknHasNoTC(m_colon))._();
@@ -3152,21 +3148,21 @@ pub const Translate = struct {
       sb.text("  ")._();
     }
     // mint fmt: off
-    sb.append(self.ttknWithSTL(a - 1));       // `[`
-    sb.append(self.ttknWithSTL(a));           // `a`
-    sb.append(self.ttknWithSTL(a + 1));       // `]`
-    sb.spaceIf(self.tknHasNoTC(a + 1))._();
-    sb.append(self.ttknWithSTL(a + 2));       // `literal`
-    sb.spaceIf(self.tknHasNoTC(a + 2))._();
-    sb.append(self.ttknWithSTL(a + 3));       // `(`
+    sb.append(self.ttknWithSTL(main_tkn - 1));       // `[`
+    sb.append(self.ttknWithSTL(main_tkn));           // `a`
+    sb.append(self.ttknWithSTL(main_tkn + 1));       // `]`
+    sb.spaceIf(self.tknHasNoTC(main_tkn + 1))._();
+    sb.append(self.ttknWithSTL(main_tkn + 2));       // `literal`
+    sb.spaceIf(self.tknHasNoTC(main_tkn + 2))._();
+    sb.append(self.ttknWithSTL(main_tkn + 3));       // `(`
     if (lhs) |_n| {
       if (is_output) {
-        sb.append(self.ttknWithSTL(a + 4));   // `->`
+        sb.append(self.ttknWithSTL(main_tkn + 4));   // `->`
       }
       sb.append(self.t(_n));                  // `lhs`
       sb.decllineIf(self.tknHasTC(self.tree.lastToken(_n)))._();
     } else {
-      sb.append(self.ttknWithSTL(a + 4));     // `c`
+      sb.append(self.ttknWithSTL(main_tkn + 4));     // `c`
     }
     sb.append(self.ttkn(rbrack));             // `)`
     // mint fmt: on
@@ -3191,6 +3187,8 @@ pub const Translate = struct {
     if (assem.ast.clobbers.unwrap()) |idx| {
       util.listAppend(idx, &params, self.al);
     }
+    self._in_asm_expr += 1;
+    defer self._in_asm_expr -= 1;
     self.tCall(sb, id, lbrack, assem.ast.rparen, params.items, null, null, false);
     return self.db.groupi(id, sb.finish());
   }
