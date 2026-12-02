@@ -21759,6 +21759,93 @@ test "asm 8" {
   );
 }
 
+test "asm 9" {
+  var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+  defer arena.deinit();
+  const src =
+  \\ comptime {
+  \\const t = asm volatile(
+  \\     \\ subq %[size], %%rsp
+  \\     \\ movq %%rsp, %[ptr]
+  \\     : [ptr] "={rax}" (result)
+  \\     : [size] "{rdi}" (aligned_len)
+  \\     : "memory"
+  \\ );
+  \\}
+  \\comptime {
+  \\asm volatile(
+  \\     \\ subq %[size], %%rsp
+  \\     \\ movq %%rsp, %[ptr]
+  \\     : [ptr] "={rax}" (result)
+  \\     : [size] "{rdi}" (aligned_len)
+  \\     :  25
+  \\ );
+  \\}
+  \\comptime {
+  \\asm volatile(
+  \\     \\ subq %[size], %%rsp
+  \\     \\ movq %%rsp, %[ptr]
+  \\     : [ptr] "={rax}" (result)
+  \\     : [size] "{rdi}" (aligned_len)
+  \\     : // haha 
+  \\ 25
+  \\ );
+  \\}
+  \\comptime {
+  \\asm volatile(
+  \\     \\ subq %[size], %%rsp
+  \\     \\ movq %%rsp, %[ptr]
+  \\     : [ptr] "={rax}" (result)
+  \\     : [size] "{rdi}" (aligned_len)
+  \\     :  .{.abx = "oops", .k = fox(a, b, c), .b = bar.crab()}
+  \\ );
+  \\}
+  ;
+  const al = arena.allocator();
+  const doc = try translate(src, al);
+  const res = try format(doc, .{}, al);
+  try check(
+    res,
+    \\comptime {
+    \\  const t = asm volatile(
+    \\    \\ subq %[size], %%rsp
+    \\    \\ movq %%rsp, %[ptr]
+    \\    : [ptr] "={rax}" (result)
+    \\    : [size] "{rdi}" (aligned_len)
+    \\    : "memory"
+    \\  );
+    \\}
+    \\comptime {
+    \\  asm volatile(
+    \\    \\ subq %[size], %%rsp
+    \\    \\ movq %%rsp, %[ptr]
+    \\    : [ptr] "={rax}" (result)
+    \\    : [size] "{rdi}" (aligned_len)
+    \\    : 25
+    \\  );
+    \\}
+    \\comptime {
+    \\  asm volatile(
+    \\    \\ subq %[size], %%rsp
+    \\    \\ movq %%rsp, %[ptr]
+    \\    : [ptr] "={rax}" (result)
+    \\    : [size] "{rdi}" (aligned_len)
+    \\    : // haha
+    \\    25
+    \\  );
+    \\}
+    \\comptime {
+    \\  asm volatile(
+    \\    \\ subq %[size], %%rsp
+    \\    \\ movq %%rsp, %[ptr]
+    \\    : [ptr] "={rax}" (result)
+    \\    : [size] "{rdi}" (aligned_len)
+    \\    : .{ .abx = "oops", .k = fox(a, b, c), .b = bar.crab() }
+    \\  );
+    \\}
+  );
+}
+
 test "extern-fn-with-string-lit" {
   var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
   defer arena.deinit();

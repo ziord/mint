@@ -29,6 +29,7 @@ pub const Translate = struct {
   /// other metadata trackers
   _in_condition: bool = false,
   _in_call_args: u16 = 0,
+  _in_asm_expr: u16 = 0,
   _bin_exprs: u16 = 0,
   _comments: u32 = 0,
   group_id: u32 = 0,
@@ -1354,16 +1355,17 @@ pub const Translate = struct {
           // NOTE: we handle asm input and out here:
           // when a colon is preceded by a comma, it means we're
           // translating an asm input/output node
-          if (
-            self.tree.tokenTag(tkn) == .colon
-              and self.tree.tokenTag(tkn - 1) == .comma
-          ) {
+          if (self.tree.tokenTag(tkn) == .colon and self._in_asm_expr > 0) {
             const tag = self.tree.nodeTag(_n);
             // asm_input and asm_ouptut handle `:` independently
             if (tag != .asm_input and tag != .asm_output) {
-              asm_adjusted_tkn = tkn;
+              if (self.tree.tokenTag(tkn - 1) != .colon) {
+                asm_adjusted_tkn = tkn;
+              }
             }
-            tkn = tkn - 1;
+            if (self.tree.tokenTag(tkn - 1) == .comma) {
+              tkn = tkn - 1;
+            }
           }
           if (self.tree.tokenTag(tkn) == .comma) {
             sb_args.decllineIf(self.tknHasTC(tkn - 1))._();
@@ -3185,6 +3187,8 @@ pub const Translate = struct {
     if (assem.ast.clobbers.unwrap()) |idx| {
       util.listAppend(idx, &params, self.al);
     }
+    self._in_asm_expr += 1;
+    defer self._in_asm_expr -= 1;
     self.tCall(sb, id, lbrack, assem.ast.rparen, params.items, null, null, false);
     return self.db.groupi(id, sb.finish());
   }
